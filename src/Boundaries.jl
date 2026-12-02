@@ -419,12 +419,15 @@ are combined by signed area, which also makes holes subtract as they should.
 A degenerate ring of zero area falls back to its vertex mean, since the
 moment formula divides by that area.
 """
-function centroids(b::MunicipalBoundaries)
-    n = length(b.codes)
+centroids(b::MunicipalBoundaries) = _centroids(b.rings)
+
+# The same, for any units' rings (`write_layer` takes rings that are not CAOP's).
+function _centroids(rings)
+    n = length(rings)
     C = Matrix{Float64}(undef, n, 2)
     for i in 1:n
         sx = 0.0; sy = 0.0; sa = 0.0
-        for r in b.rings[i]
+        for r in rings[i]
             v = _open_ring(r)
             m = length(v)
             m < 3 && continue
@@ -452,7 +455,7 @@ function centroids(b::MunicipalBoundaries)
             # weighting would have produced a plausible-looking W as well.
             C[i, 1] = sx / (3 * sa); C[i, 2] = sy / (3 * sa)
         else
-            vs = [p for r in b.rings[i] for p in _open_ring(r)]
+            vs = [p for r in rings[i] for p in _open_ring(r)]
             C[i, 1] = sum(first, vs) / length(vs)
             C[i, 2] = sum(last, vs) / length(vs)
         end

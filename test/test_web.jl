@@ -187,3 +187,49 @@ end
     @test occursin("combined from 2 files", md2)
     @test occursin("- `caop2024_municipios_raa_oci.json`, SHA-256 `$(isl.sha256)`", md2)
 end
+
+@testset "write_layer: any units, the caller's credits" begin
+    # Given CAOP's own parishes, the generic writer draws exactly what
+    # write_webmap draws: the geometry and links files are byte-identical.
+    p = join_panel(PB, :income => INC; periods = ["2018", "2019"])
+    d1, d2 = mktempdir(), mktempdir()
+    f1 = write_webmap(d1, p; name = "t", tolerance = 10)
+    col = (indicator = "0012748", unit = "EUR", values = p.columns[:income])
+    f2 = write_layer(d2, "t"; codes = p.keys, names = p.names, rings = p.boundaries.rings,
+                     adjacency = p.adjacency, crs = "EPSG:3763", level = "parish", key = "dicofre",
+                     periods = p.periods, columns = ["income" => col], tolerance = 10,
+                     credits = ["Source: test credit one", "Boundaries: test credit two"],
+                     geometry = "CAOP2024 parishes.", provenance = "## Notes\n\nA note.")
+    @test basename.(f2) == basename.(f1)
+    @test read(f2[1]) == read(f1[1]) && read(f2[3]) == read(f1[3])
+    v1 = JSON3.read(read(f1[2], String)); v2 = JSON3.read(read(f2[2], String))
+    @test v2.units == v1.units && v2.periods == v1.periods && v2.level == "parish"
+    @test v2.columns.income.values == v1.columns.income.values
+    @test String(v2.columns.income.unit) == "EUR" && v2.order == ["income"]
+    md = read(f2[4], String)
+    @test startswith(md, "# t: web map layers\n\n> Source: test credit one\n>\n> Boundaries: test credit two\n")
+    @test occursin("Each credit is a condition of reuse", md) && occursin("CAOP2024 parishes.", md)
+    @test endswith(md, "## Notes\n\nA note.\n") && !occursin("INE", md)
+
+    # A unit with no neighbour is allowed: Corvo, on CAOP2024's western Azores.
+    isl = to_wgs84(read_caop_geojson(joinpath(@__DIR__, "fixtures", "caop2024_municipios_raa_oci.json")))
+    A = contiguity(isl)
+    f3 = write_layer(mktempdir(), "w"; codes = isl.codes, names = isl.names, rings = isl.rings,
+                     adjacency = A, level = "municipality", key = "dico", periods = ["x"],
+                     columns = ["one" => (values = ones(3, 1),)], credits = ["c"])
+    lk = JSON3.read(read(f3[3], String))
+    @test length(lk.links) == 1 && all(c -> -31.3 < c[1] < -31.0 && 39.3 < c[2] < 39.8, lk.centroids)
+    @test occursin("The credit is a condition of reuse", read(f3[4], String))
+
+    # Refusals name the cause.
+    kw = (codes = isl.codes, names = isl.names, rings = isl.rings, adjacency = A, level = "m",
+          key = "k", periods = ["x"], columns = ["one" => (values = ones(3, 1),)], credits = ["c"])
+    w(; o...) = write_layer(mktempdir(), "w"; merge(kw, o)...)
+    @test_throws r"none \(or an empty one\) was given" w(credits = String[])
+    @test_throws r"none \(or an empty one\) was given" w(credits = ["c", " "])
+    @test_throws r"codes repeat: 4801" w(codes = ["4801", "4801", "4901"])
+    @test_throws r"2 names for 3 codes" w(names = isl.names[1:2])
+    @test_throws r"not 3 units × 1 periods" w(columns = ["one" => (values = ones(3, 2),)])
+    @test_throws r"not symmetric" w(adjacency = sparse([1], [2], [1.0], 3, 3))
+    @test_throws r"units with no ring: 4901" w(rings = [isl.rings[1], isl.rings[2], typeof(isl.rings[3])()])
+end

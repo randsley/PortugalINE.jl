@@ -13,7 +13,7 @@ are the weights.
 """
 module Web
 
-using ..Boundaries: MunicipalBoundaries, Ring, centroids, CAOP_ATTRIBUTION
+using ..Boundaries: MunicipalBoundaries, Ring, centroids, _centroids, CAOP_ATTRIBUTION
 using ..Join: MunicipalDataset, _filter_text
 using ..Panel: PanelDataset
 using ..Indicators: ine_citation
@@ -21,7 +21,7 @@ using JSON3
 using Printf
 using SparseArrays: findnz
 
-export ptm06_to_wgs84, ptra08_utm_to_wgs84, to_wgs84, write_webmap
+export ptm06_to_wgs84, ptra08_utm_to_wgs84, to_wgs84, write_webmap, write_layer
 
 # --- EPSG:3763 (PT-TM06/ETRS89) to longitude and latitude ---------------------
 #
@@ -289,7 +289,9 @@ end
 
 const _Q = 1_000_000      # quantisation grid: about half a metre over Portugal
 
-function _topojson(b::MunicipalBoundaries, names, project, tol::Float64)
+# `b` is any set of units with `codes` and `rings` (MunicipalBoundaries, or
+# the NamedTuple `write_layer` builds).
+function _topojson(b, names, project, tol::Float64)
     flat = Vector{Vector{P2}}(); owner = Int[]; polys = Vector{Vector{Vector{Int}}}()
     for (u, rs) in enumerate(b.rings)
         ps = _polygons(rs)
@@ -344,8 +346,8 @@ end
 
 _jnum(v) = ismissing(v) || !isfinite(v) ? nothing : v
 
-function _links(b::MunicipalBoundaries, A, project)
-    C = centroids(b)
+function _links(b, A, project)
+    C = _centroids(b.rings)
     I, J, _ = findnz(A)
     pairs = sort!([[i - 1, j - 1] for (i, j) in zip(I, J) if i < j])
     return (units = length(b.codes),
@@ -450,8 +452,8 @@ function to_wgs84(b::MunicipalBoundaries; crs = nothing)
                                sha256 = b.sha256, edition = b.edition, crs = "EPSG:4326")
 end
 
-function _write(dir, name, b, A, criterion, values, crs, tol, citation; splices = String[])
-    crs = _crs_of(b, crs)
+# The three data files, shared by `write_webmap` and `write_layer`.
+function _write_data(dir, name, b, A, criterion, values, crs, tol)
     project = _projector(crs)
     tol >= 0 || throw(ArgumentError("tolerance must be at least 0 metres, got $tol."))
     # Simplification works in the boundaries' own units: metres for EPSG:3763,
@@ -466,6 +468,12 @@ function _write(dir, name, b, A, criterion, values, crs, tol, citation; splices 
     lk = _links(b, A, project)
     f = joinpath(dir, "$name.links.json")
     open(io -> JSON3.write(io, (criterion = String(criterion), lk...)), f, "w"); push!(files, f)
+    return files, st, lk
+end
+
+function _write(dir, name, b, A, criterion, values, crs, tol, citation; splices = String[])
+    crs = _crs_of(b, crs)
+    files, st, lk = _write_data(dir, name, b, A, criterion, values, crs, tol)
     f = joinpath(dir, "$(name)_WEBMAP.md")
     open(f, "w") do io
         println(io, "# $name: web map layers")
@@ -509,6 +517,97 @@ function _write(dir, name, b, A, criterion, values, crs, tol, citation; splices 
             println(io)
             foreach(s -> println(io, "- ", s), splices)
         end
+    end
+    push!(files, f)
+    return files
+end
+
+"""
+    write_layer(dir, name; codes, names, rings, adjacency, level, key, periods, columns,
+                credits, provenance = "", geometry = "", crs = "EPSG:4326",
+                criterion = :queen, tolerance = 20.0) -> Vector{String}
+
+Write the same four files as [`write_webmap`](@ref) for units that are not
+CAOP's: any codes, names and rings, with the caller's credits and provenance.
+It is how a build script outside this package writes a layer that
+SpatialAtlas.jl reads (for example Europe's NUTS 2 regions).
+
+- `codes`, `names`: one per unit, codes unique.
+- `rings`: per unit, its rings as vectors of `(x, y)` points in `crs`
+  (`"EPSG:4326"`: longitude and latitude). Outer rings and holes are told
+  apart by containment, as in `write_webmap`.
+- `adjacency`: an `n × n` symmetric matrix; its nonzeros are the links.
+  Units with no neighbour are allowed.
+- `level`, `key`: written to the values file (`"nuts2"`, `"nuts_id"`).
+- `periods`: the period labels. `columns`: `name => (; values, ...)` pairs, in
+  order, where `values` is an `n × length(periods)` matrix (`missing` or `NaN`
+  for no value) and the other fields (indicator, unit, source...) are written
+  beside it.
+- `credits`: every credit that is a condition of reuse, one string each; they
+  head the provenance file. `geometry`: what was done to the boundaries,
+  `provenance`: anything else, both as Markdown.
+- `tolerance`: Douglas-Peucker tolerance in metres.
+
+Refuses, naming the cause, when lengths disagree, a code repeats, the
+adjacency is not square and symmetric over the units, a value matrix has the
+wrong shape, or no credit is given.
+"""
+function write_layer(dir::AbstractString, name::AbstractString; codes, names, rings, adjacency,
+                     level::AbstractString, key::AbstractString, periods, columns, credits,
+                     provenance::AbstractString = "", geometry::AbstractString = "",
+                     crs::AbstractString = "EPSG:4326", criterion = :queen, tolerance::Real = 20.0)
+    n = length(codes)
+    length(names) == n || throw(ArgumentError("$(length(names)) names for $n codes."))
+    length(rings) == n || throw(ArgumentError("$(length(rings)) ring sets for $n codes."))
+    length(unique(codes)) == n || throw(ArgumentError("codes repeat: " *
+        join([c for c in unique(codes) if count(==(c), codes) > 1], ", ")))
+    empty = [codes[i] for i in 1:n if isempty(rings[i])]
+    isempty(empty) || throw(ArgumentError("units with no ring: $(join(empty, ", "))"))
+    size(adjacency) == (n, n) || throw(ArgumentError(
+        "the adjacency is $(size(adjacency)), not $n × $n."))
+    adjacency == transpose(adjacency) || throw(ArgumentError("the adjacency is not symmetric."))
+    any(!iszero, (adjacency[i, i] for i in 1:n)) && throw(ArgumentError("the adjacency links a unit to itself."))
+    credits = String.(collect(credits))
+    (isempty(credits) || any(isempty ∘ strip, credits)) && throw(ArgumentError(
+        "give every credit that is a condition of reuse; none (or an empty one) was given."))
+    T = length(periods)
+    cols = collect(columns)
+    for (c, v) in cols
+        size(v.values) == (n, T) || throw(ArgumentError(
+            "column $(repr(c)) is $(size(v.values)), not $n units × $T periods."))
+    end
+    meta(v) = NamedTuple(k => getfield(v, k) for k in keys(v) if k !== :values)
+    vals = Dict(String(c) => (; meta(v)..., values = [[_jnum(v.values[i, t]) for i in 1:n] for t in 1:T])
+                for (c, v) in cols)
+    values = (name = name, level = level, key = key, units = String.(collect(codes)),
+              names = String.(collect(names)), periods = String.(collect(periods)),
+              columns = vals, order = [String(first(c)) for c in cols])
+    b = (codes = values.units, rings = rings)
+    files, st, lk = _write_data(dir, name, b, adjacency, criterion, values, String(crs), Float64(tolerance))
+    f = joinpath(dir, "$(name)_WEBMAP.md")
+    open(f, "w") do io
+        println(io, "# $name: web map layers")
+        println(io)
+        foreach(c -> (println(io, "> ", c); println(io, ">")), credits[1:(end - 1)])
+        println(io, "> ", credits[end])
+        println(io)
+        println(io, length(credits) == 1 ? "The credit is a condition of reuse: show it" :
+                    "Each credit is a condition of reuse: show them", " on any map drawn from these files.")
+        println(io)
+        println(io, "| file | contents |")
+        println(io, "|---|---|")
+        println(io, "| `$name.topo.json` | ", n, " units, TopoJSON, longitude and latitude |")
+        println(io, "| `$name.values.json` | ", length(cols), " columns x ", T, " period(s) |")
+        println(io, "| `$name.links.json` | ", length(lk.links), " ", criterion, " links and centroids |")
+        println(io)
+        println(io, "## The geometry is for display")
+        println(io)
+        isempty(geometry) || (println(io, strip(geometry)); println(io))
+        @printf(io, "Each shared border was simplified once, as one arc (Douglas-Peucker, %g m), ", tolerance)
+        println(io, "so neighbours stay flush: ", st.arcs, " arcs, ", st.shared, " of them shared.")
+        println(io, "Vertices: ", st.vertices_in, " in, ", st.vertices_out, " out, quantised to a 10^6 grid ",
+                "over the layer's extent. **Do not compute weights from it**: the links file carries the weights.")
+        isempty(provenance) || (println(io); println(io, strip(provenance)))
     end
     push!(files, f)
     return files

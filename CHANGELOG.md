@@ -6,6 +6,13 @@ is `0.1.0-DEV`. Dates are those of the commits.
 ## Unreleased
 
 ### Added
+- **`write_layer`**: the four web-map files from any units (codes, names,
+  rings, adjacency, columns), with the caller's credits, geometry note and
+  provenance, for layers built outside this package, such as Europe's NUTS 2
+  regions for SpatialAtlas.jl. It shares `write_webmap`'s code, which still
+  writes the same bytes (the municipalities layer rebuilt identical); given
+  CAOP's parishes it writes `write_webmap`'s geometry and links exactly.
+  Units with no neighbour are allowed. (2026-12-02)
 - **Mainland and islands in one layer**: `MunicipalBoundaries` records its
   coordinate system (`crs`, read from the GeoJSON's `crs` member, `""` when the
   file states none, never assumed). `to_wgs84(b)` converts the vertices from
