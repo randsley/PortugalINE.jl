@@ -115,3 +115,75 @@ end
     @test count(CAOP_ATTRIBUTION, md) == 1   # once: ine_citation already carries it
     @test occursin(PB.sha256, md)
 end
+
+@testset "the recorded coordinate system, to_wgs84 and vcat: mainland with islands" begin
+    fx(f) = joinpath(@__DIR__, "fixtures", f)
+    # The system comes from the file: the island and parish files state it,
+    # DGT's OGC API (lisboa6) does not.
+    isl = read_caop_geojson(fx("caop2024_municipios_raa_oci.json"); edition = "CAOP2024")
+    lis = read_caop_geojson(fx("caop_lisboa6.json"); edition = "CAOP2024")
+    @test isl.crs == "EPSG:5014" && PB.crs == "EPSG:3763" && lis.crs == ""
+    @test isl[[1, 2]].crs == "EPSG:5014"
+
+    # The western Azores, CAOP2024: Flores's two municipalities touch, Corvo is alone.
+    A = contiguity(isl)
+    @test length(isl) == 3 && nnz(A) == 2
+    corvo = findfirst(==("4901"), isl.codes)
+    @test iszero(sum(A[corvo, :]))
+
+    # Converting keeps every shared vertex shared: the same graphs.
+    w = to_wgs84(isl)
+    @test w.crs == "EPSG:4326" && w.codes == isl.codes && w.sha256 == isl.sha256
+    @test contiguity(w) == A
+    wp = to_wgs84(PB)
+    @test contiguity(wp) == contiguity(PB) && contiguity(wp; criterion = :rook) == contiguity(PB; criterion = :rook)
+    @test wp.rings[1][1][1] == ptm06_to_wgs84(PB.rings[1][1][1]...)
+    @test w.rings[1][1][1] == ptra08_utm_to_wgs84(isl.rings[1][1][1]..., "EPSG:5014")
+    C = centroids(w)
+    @test all(-31.3 .< C[:, 1] .< -31.0) && all(39.3 .< C[:, 2] .< 39.8)   # Flores and Corvo
+    # No system recorded: it must be given, and is then used.
+    @test_throws r"do not record their coordinate system" to_wgs84(lis)
+    @test to_wgs84(lis; crs = "EPSG:4326").rings == lis.rings
+    @test_throws r"contradicts the boundaries" to_wgs84(isl; crs = "EPSG:3763")
+
+    # vcat: same system only; then the islands are a separate block of the graph.
+    @test_throws r"cannot combine coordinate systems" vcat(lis, isl)
+    both = vcat(to_wgs84(lis; crs = "EPSG:4326"), w)
+    @test length(both) == 9 && both.crs == "EPSG:4326"
+    @test occursin("; ", both.source) && count(==(';'), both.sha256) == 1
+    Ab = contiguity(both)
+    @test Ab[1:6, 1:6] == contiguity(lis) && Ab[7:9, 7:9] == A && iszero(Ab[1:6, 7:9])
+    @test_throws r"share codes: 4801, 4802, 4901" vcat(w, w)
+    @test_throws r"CAOP editions" vcat(w, to_wgs84(read_caop_geojson(fx("caop2024_municipios_raa_oci.json"))))
+    @test_throws r"cannot combine parish and municipality" vcat(wp, w)
+
+    # write_webmap takes the recorded system, and refuses one that contradicts it.
+    p = join_panel(PB, :income => INC; periods = ["2018"])
+    @test_throws r"contradicts the boundaries" write_webmap(mktempdir(), p; crs = "EPSG:4326")
+    files = write_webmap(mktempdir(), p; name = "r")
+    lk = JSON3.read(read(files[3], String))
+    @test all(c -> -9.3 < c[1] < -9.1 && 38.7 < c[2] < 38.9, lk.centroids)   # Amadora and Odivelas
+end
+
+@testset "write_webmap on combined boundaries and a spliced column" begin
+    fx(f) = joinpath(@__DIR__, "fixtures", f)
+    old = extract("0008251", [(p, k, Float64(i)) for p in ("2018", "2019") for (i, k) in enumerate(K)])
+    new = extract("0013417", [(p, k, Float64(i)) for p in ("2019", "2020") for (i, k) in enumerate(K)])
+    p = join_panel(to_wgs84(PB), :x => splice_indicators(old, new; level = :parish); periods = ["2018", "2019", "2020"])
+    files = write_webmap(mktempdir(), p; name = "s")
+    v = JSON3.read(read(files[2], String))
+    @test [(String(s.indicator), String.(s.periods)) for s in v.columns.x.sources] ==
+          [("0008251", ["2018"]), ("0013417", ["2019", "2020"])]
+    md = read(files[4], String)
+    @test occursin("## Spliced columns", md) && occursin("- `x`: 0008251 for 2018, 0013417 for 2019-2020.", md)
+    @test occursin("PTRA08 on the islands", md)
+    # Two files combined: each named with its own hash.
+    isl = to_wgs84(read_caop_geojson(fx("caop2024_municipios_raa_oci.json"); edition = "CAOP2024"))
+    lis = to_wgs84(read_caop_geojson(fx("caop_lisboa6.json"); edition = "CAOP2024"); crs = "EPSG:4326")
+    b = vcat(lis, isl)
+    ds_files = PortugalINE.Web._write(mktempdir(), "c", b, contiguity(b), :queen,
+        (name = "c", order = String[], periods = [""], names = b.names), nothing, 20.0, "cite")
+    md2 = read(ds_files[4], String)
+    @test occursin("combined from 2 files", md2)
+    @test occursin("- `caop2024_municipios_raa_oci.json`, SHA-256 `$(isl.sha256)`", md2)
+end

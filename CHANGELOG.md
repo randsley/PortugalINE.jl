@@ -6,6 +6,17 @@ is `0.1.0-DEV`. Dates are those of the commits.
 ## Unreleased
 
 ### Added
+- **Mainland and islands in one layer**: `MunicipalBoundaries` records its
+  coordinate system (`crs`, read from the GeoJSON's `crs` member, `""` when the
+  file states none, never assumed). `to_wgs84(b)` converts the vertices from
+  it; `vcat(b1, b2, ...)` combines boundary sets of the same level, edition
+  and system and refuses otherwise. `write_webmap` takes the recorded system
+  (refusing a `crs` that contradicts it), names every file of combined
+  boundaries with its hash, carries a spliced column's indicators per period
+  (`sources`) and its checks into the layer. New script
+  `build_municipal_webmap.jl` (with the shared `municipal_poverty_columns.jl`):
+  the 308 municipalities, 2015-2024, 771 links (739 mainland, 32 islands).
+  (2026-12-02)
 - **The islands' coordinate systems**: `ptra08_utm_to_wgs84` and `write_webmap`
   accept EPSG:5014 and 5015 (the Azores) and 5016 (Madeira), the PTRA08 / UTM
   systems of CAOP's island GeoPackages, through the same transverse Mercator

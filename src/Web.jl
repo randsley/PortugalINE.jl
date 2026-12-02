@@ -21,7 +21,7 @@ using JSON3
 using Printf
 using SparseArrays: findnz
 
-export ptm06_to_wgs84, ptra08_utm_to_wgs84, write_webmap
+export ptm06_to_wgs84, ptra08_utm_to_wgs84, to_wgs84, write_webmap
 
 # --- EPSG:3763 (PT-TM06/ETRS89) to longitude and latitude ---------------------
 #
@@ -375,16 +375,22 @@ Write what a browser map needs, for the units of a panel or a dataset:
 
 `crs` is the boundaries' coordinate system: `"EPSG:3763"` for CAOP's mainland
 GeoPackages, `"EPSG:4326"` for DGT's OGC API, and `"EPSG:5014"`, `"EPSG:5015"`
-(the Azores) or `"EPSG:5016"` (Madeira) for CAOP's island GeoPackages. It is
-required because the boundaries do not record it. The geometry is for display: weights come from the
-GAL files, which use the exact vertices.
+(the Azores) or `"EPSG:5016"` (Madeira) for CAOP's island GeoPackages. By default
+it is the one the boundaries record (`b.crs`, read from the file); it must be
+given when they record none, and is refused when it contradicts them. To map
+units from files in different systems, convert each with [`to_wgs84`](@ref)
+and combine them with `vcat` before the join. The geometry is for display:
+weights come from the GAL files, which use the exact vertices.
 """
 function write_webmap end
 
-function write_webmap(dir::AbstractString, p::PanelDataset; crs::AbstractString,
+function write_webmap(dir::AbstractString, p::PanelDataset; crs = nothing,
                       name::AbstractString = "portugal_parishes_panel", tolerance::Real = 20.0)
     cols = collect(keys(p.columns))
+    # `indicator` is the column's first indicator; `sources` says which serves
+    # which periods, which matters for a spliced column.
     vals = Dict(String(c) => (indicator = p.varcds[k], filter = _filter_text(p.filters[k]),
+                              sources = [(indicator = v, periods = ps) for (v, ps) in p.column_sources[k]],
                               language = p.languages[k], extracted = p.column_extracted[k],
                               values = [[_jnum(p.columns[c][i, t]) for i in eachindex(p.keys)]
                                         for t in eachindex(p.periods)])
@@ -392,11 +398,12 @@ function write_webmap(dir::AbstractString, p::PanelDataset; crs::AbstractString,
     values = (name = name, level = String(p.boundaries.level), key = _key(p.boundaries),
               units = p.keys, names = p.names, periods = p.periods,
               columns = vals, order = String.(cols))
+    spl = [string("`", c, "`: ", p.splices[k]) for (k, c) in enumerate(cols) if !isempty(p.splices[k])]
     return _write(dir, name, p.boundaries, p.adjacency, p.criterion, values, crs,
-                  Float64(tolerance), ine_citation(p))
+                  Float64(tolerance), ine_citation(p); splices = spl)
 end
 
-function write_webmap(dir::AbstractString, ds::MunicipalDataset; crs::AbstractString,
+function write_webmap(dir::AbstractString, ds::MunicipalDataset; crs = nothing,
                       name::AbstractString = "portugal_municipalities", tolerance::Real = 20.0)
     cols = collect(keys(ds.columns))
     vals = Dict(String(c) => (indicator = ds.varcds[k], period = ds.periods[k],
@@ -413,7 +420,38 @@ end
 
 _key(b) = b.level === :parish ? "dicofre" : "dico"
 
-function _write(dir, name, b, A, criterion, values, crs, tol, citation)
+# The boundaries' recorded system, or the caller's where they record none; a
+# caller's that contradicts the record is refused.
+function _crs_of(b, crs)
+    crs === nothing && isempty(b.crs) && throw(ArgumentError(
+        "the boundaries do not record their coordinate system ($(repr(b.source))), so " *
+        "pass crs = ...: one of $(join(_CRS, ", "))."))
+    crs === nothing && return b.crs
+    isempty(b.crs) || b.crs == crs || throw(ArgumentError(
+        "crs = $(repr(crs)) contradicts the boundaries, which record $(repr(b.crs))."))
+    return String(crs)
+end
+
+"""
+    to_wgs84(b::MunicipalBoundaries; crs = b.crs) -> MunicipalBoundaries
+
+The same boundaries with every vertex in longitude and latitude (`crs` becomes
+`"EPSG:4326"`), converted from the system the boundaries record, or from `crs`
+when they record none. Each vertex is converted on its own and identically, so
+vertices that two units share stay shared and contiguity is unchanged. This is
+how files in different systems (the mainland, the Azores, Madeira) are brought
+together: convert each, then `vcat`.
+"""
+function to_wgs84(b::MunicipalBoundaries; crs = nothing)
+    c = _crs_of(b, crs)
+    project = _projector(c)
+    rings = [[[project(p) for p in r] for r in rs] for rs in b.rings]
+    return MunicipalBoundaries(b.codes, b.names, rings, b.level; source = b.source,
+                               sha256 = b.sha256, edition = b.edition, crs = "EPSG:4326")
+end
+
+function _write(dir, name, b, A, criterion, values, crs, tol, citation; splices = String[])
+    crs = _crs_of(b, crs)
     project = _projector(crs)
     tol >= 0 || throw(ArgumentError("tolerance must be at least 0 metres, got $tol."))
     # Simplification works in the boundaries' own units: metres for EPSG:3763,
@@ -445,14 +483,32 @@ function _write(dir, name, b, A, criterion, values, crs, tol, citation)
         println(io)
         println(io, "## The geometry is for display")
         println(io)
-        println(io, "Boundaries: CAOP edition `", isempty(b.edition) ? "unstated" : b.edition,
-                "`, file `", basename(b.source), "`, SHA-256 `", b.sha256, "`, ", crs, ".")
+        # Combined boundaries (vcat) keep every file's name and hash, "; "-joined.
+        srcs = split(b.source, "; "); shas = split(b.sha256, "; ")
+        if length(srcs) > 1 && length(srcs) == length(shas)
+            println(io, "Boundaries: CAOP edition `", isempty(b.edition) ? "unstated" : b.edition,
+                    "`, combined from ", length(srcs), " files, each converted to longitude and latitude:")
+            println(io)
+            foreach(((s, h),) -> println(io, "- `", basename(s), "`, SHA-256 `", h, "`"), zip(srcs, shas))
+            println(io)
+        else
+            println(io, "Boundaries: CAOP edition `", isempty(b.edition) ? "unstated" : b.edition,
+                    "`, file `", basename(b.source), "`, SHA-256 `", b.sha256, "`, ", crs, ".")
+        end
         @printf(io, "Each shared border was simplified once, as one arc (Douglas-Peucker, %g m), ", tol)
         println(io, "so neighbours stay flush: ", st.arcs, " arcs, ", st.shared, " of them shared.")
         println(io, "Vertices: ", st.vertices_in, " in, ", st.vertices_out, " out. Reprojected to ",
-                "longitude and latitude (ETRS89, the same as WGS84 to under a metre) and quantised ",
-                "to a 10^6 grid. **Do not compute weights from it**: the links file carries the ",
-                "weights, computed on the exact vertices.")
+                "longitude and latitude (ETRS89 on the mainland, PTRA08 on the islands, both the ",
+                "same as WGS84 to under a metre) and quantised to a 10^6 grid. **Do not compute ",
+                "weights from it**: the links file carries the weights, computed on the exact vertices.")
+        if !isempty(splices)
+            println(io)
+            println(io, "## Spliced columns")
+            println(io)
+            println(io, "These columns join successive INE indicators (`splice_indicators`).")
+            println(io)
+            foreach(s -> println(io, "- ", s), splices)
+        end
     end
     push!(files, f)
     return files

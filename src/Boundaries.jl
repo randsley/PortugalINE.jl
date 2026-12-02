@@ -79,8 +79,12 @@ names. Despite the name it holds either level; `level` says which.
 - `edition`: the CAOP edition as the caller states it (`"CAOP2024"`), or `""`.
   It cannot be read from the file, and it matters: INE's parish figures join
   to CAOP2024 and not to CAOP2025 (see [`read_caop_geojson`](@ref)).
+- `crs`: the coordinate system of the rings, as `"EPSG:3763"`, read from the
+  file's `crs` member, or `""` when the file does not state one. It is never
+  assumed: `write_webmap` and `to_wgs84` refuse an unstated one unless told.
 
 `b[idx]` subsets and reorders the units and keeps the provenance.
+`vcat(b1, b2, ...)` combines sets of the same level, edition and `crs`.
 """
 struct MunicipalBoundaries
     codes::Vector{String}
@@ -90,13 +94,15 @@ struct MunicipalBoundaries
     source::String
     sha256::String
     edition::String
+    crs::String
     function MunicipalBoundaries(codes, names, rings, level::Symbol;
                                  source::AbstractString = "",
                                  sha256::AbstractString = "",
-                                 edition::AbstractString = "")
+                                 edition::AbstractString = "",
+                                 crs::AbstractString = "")
         level in (:municipality, :parish) || throw(ArgumentError(
             "level must be :municipality or :parish, got $(repr(level))"))
-        new(codes, names, rings, level, source, sha256, edition)
+        new(codes, names, rings, level, source, sha256, edition, crs)
     end
 end
 
@@ -105,7 +111,42 @@ MunicipalBoundaries(codes, names, rings) =
 
 Base.getindex(b::MunicipalBoundaries, idx::AbstractVector{<:Integer}) =
     MunicipalBoundaries(b.codes[idx], b.names[idx], b.rings[idx], b.level;
-                        source = b.source, sha256 = b.sha256, edition = b.edition)
+                        source = b.source, sha256 = b.sha256, edition = b.edition,
+                        crs = b.crs)
+
+"""
+    vcat(b1::MunicipalBoundaries, b2, ...) -> MunicipalBoundaries
+
+Combine boundary sets, such as the mainland and the island files, in the order
+given. Refuses, naming the cause, if they differ in level, CAOP edition or
+coordinate system, or if a code appears twice. Contiguity of the result links
+only units that share a vertex, so units from different files are never
+neighbours. To combine files in different systems, convert each with
+`to_wgs84` first. `source` and `sha256` keep every file's, joined with `"; "`.
+"""
+function Base.vcat(b1::MunicipalBoundaries, bs::MunicipalBoundaries...)
+    every = (b1, bs...)
+    for b in bs
+        b.level === b1.level || throw(ArgumentError(
+            "cannot combine $(b1.level) and $(b.level) boundaries."))
+        b.edition == b1.edition || throw(ArgumentError(
+            "cannot combine CAOP editions $(repr(b1.edition)) and $(repr(b.edition)); " *
+            "the units of different editions need not agree."))
+        b.crs == b1.crs || throw(ArgumentError(
+            "cannot combine coordinate systems $(repr(b1.crs)) ($(b1.source)) and " *
+            "$(repr(b.crs)) ($(b.source)); convert each with to_wgs84 first."))
+    end
+    codes = reduce(vcat, [b.codes for b in every])
+    if length(unique(codes)) != length(codes)
+        dup = join([c for c in unique(codes) if count(==(c), codes) > 1], ", ")
+        throw(ArgumentError("the boundary sets share codes: $dup"))
+    end
+    joined(f) = join(filter(!isempty, [getfield(b, f) for b in every]), "; ")
+    return MunicipalBoundaries(codes, reduce(vcat, [b.names for b in every]),
+                               reduce(vcat, [b.rings for b in every]), b1.level;
+                               source = joined(:source), sha256 = joined(:sha256),
+                               edition = b1.edition, crs = b1.crs)
+end
 
 # The noun for a level, singular or plural.
 _noun(level::Symbol, n::Integer) = level === :parish ?
@@ -242,7 +283,21 @@ function read_caop_geojson(path::AbstractString;
         throw(ArgumentError("duplicate $keyname codes: $dup"))
     end
     return MunicipalBoundaries(codes, names, rings, level;
-                               source = basename(path), sha256 = digest, edition)
+                               source = basename(path), sha256 = digest, edition,
+                               crs = _geojson_crs(fc, path))
+end
+
+# The `crs` member as "EPSG:<code>", or "" when the file has none (DGT's OGC
+# API sends none). A member that names something else is refused, not ignored.
+function _geojson_crs(fc, path)
+    c = get(fc, :crs, nothing)
+    c === nothing && return ""
+    name = try string(c.properties.name) catch; "" end
+    m = match(r"^(?:urn:ogc:def:crs:)?EPSG::?(\d+)$", name)
+    m === nothing && throw(ArgumentError(
+        "$(repr(basename(path))) states a coordinate system this reader does not " *
+        "understand: $(repr(name)). Expected an EPSG code, as caop_gpkg_to_geojson.py writes."))
+    return "EPSG:" * m.captures[1]
 end
 
 # A ring's vertices, with a duplicated closing vertex dropped so that a closed
