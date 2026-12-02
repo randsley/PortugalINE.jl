@@ -387,7 +387,7 @@ function join_panel(b::MunicipalBoundaries, specs::Pair...;
     dropped_data = [k for k in nogeom if !island[k] && valued[k]]
     isempty(dropped_islands) || push!(note, string(length(dropped_islands), " island ",
         _noun(level, 2), " have data but no boundary, which is expected: CAOP serves ",
-        "Madeira and the Azores separately and they have no land neighbours"))
+        "Madeira and the Azores separately, with no land border to the mainland"))
     isempty(dropped_empty) || push!(note, string(length(dropped_empty), " ",
         _noun(level, length(dropped_empty)), " listed in the data have no value in any ",
         "period used and no boundary: units of another map (INE's area indicator ",

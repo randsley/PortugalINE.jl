@@ -75,7 +75,7 @@ function main(args)
     b = read_caop_geojson(src)
     length(b) == 278 || error(
         "expected the 278 mainland municipalities, read $(length(b)). The " *
-        "islands are a separate CAOP collection and have no land neighbours, " *
+        "islands are a separate CAOP collection with no land border to the mainland, " *
         "so they must not be mixed in here.")
 
     ds = join_municipal(b, specs...; criterion = :queen)

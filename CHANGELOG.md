@@ -6,6 +6,12 @@ is `0.1.0-DEV`. Dates are those of the commits.
 ## Unreleased
 
 ### Added
+- **The islands' coordinate systems**: `ptra08_utm_to_wgs84` and `write_webmap`
+  accept EPSG:5014 and 5015 (the Azores) and 5016 (Madeira), the PTRA08 / UTM
+  systems of CAOP's island GeoPackages, through the same transverse Mercator
+  inverse as `ptm06_to_wgs84`; checked against PROJ 9.8.1 to 1e-9 degrees.
+  (2026-12-02)
+
 - **Spliced panel columns**: `splice_indicators` joins an INE indicator to its
   successor (the municipal series that moved to the NUTS 2024 map in 2023
   under new codes) into one `join_panel` column. It refuses on a different
@@ -71,6 +77,11 @@ is `0.1.0-DEV`. Dates are those of the commits.
   (2026-11-26)
 
 ### Fixed
+- **The islands do have neighbours.** The docs and error texts said the 30
+  island municipalities have no land neighbours. They have none on the
+  mainland, but queen contiguity within each island file gives 32 links; only
+  five are alone on their island (Vila do Porto, Santa Cruz da Graciosa,
+  Horta, Corvo, Porto Santo). (2026-12-02)
 - `_WEBMAP.md` printed DGT's credit twice: `write_webmap` appended it to a
   citation that already ends with it. (2026-11-28)
 - `ine_citation` refuses, naming the column or indicator, when an extract has

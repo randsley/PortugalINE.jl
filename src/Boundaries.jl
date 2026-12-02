@@ -161,9 +161,12 @@ https://ogcapi.dgterritorio.gov.pt/collections/municipios/items?f=json&limit=400
 
 That collection is the **mainland**: 278 municipalities, which is the set with a
 connected contiguity graph. The 30 island municipalities of Madeira and the
-Azores are published separately and have no land neighbours at all, so a
-contiguity matrix spanning all 308 has 30 zero rows and cannot be
-row-standardised.
+Azores are published separately, in CAOP's island GeoPackages (EPSG:5014,
+5015 and 5016), and share no land border with the mainland. Within their own
+island most do have neighbours: queen contiguity gives 32 links among them,
+and only five are alone on their island (Vila do Porto, Santa Cruz da
+Graciosa, Horta, Corvo, Porto Santo). Those five are zero rows in any
+contiguity matrix that includes them, which cannot then be row-standardised.
 
 `code_property` must name a property holding the DICO; in CAOP it is `dtmn`.
 Each is checked to be four digits, because the DICO is what joins these
@@ -310,9 +313,10 @@ A contiguity weights matrix over the municipalities of `b`, in feature order.
 
 With `standardize = true` the rows are divided by their sums. That throws if any
 row is empty rather than producing `NaN`: an isolated unit means either that the
-boundaries are not a node-matched planar partition, or that island municipalities
-have been mixed in with the mainland, and both are worth hearing about before
-the matrix reaches an estimator.
+boundaries are not a node-matched planar partition, or that a municipality alone
+on its island is included (five are: Vila do Porto, Santa Cruz da Graciosa,
+Horta, Corvo, Porto Santo), and both are worth hearing about before the matrix
+reaches an estimator.
 
 The matrix is symmetric and has a zero diagonal. On mainland CAOP it holds 739
 non-zero pairs under `:queen` and 737 under `:rook`.
@@ -335,9 +339,10 @@ function contiguity(b::MunicipalBoundaries; criterion::Symbol = :queen,
                 (length(bad) == 1 ? " has" : " have") * " no neighbours (" *
                 join(b.names[first(bad, 5)], ", ") *
                 (length(bad) > 5 ? ", ..." : "") *
-                "). Island municipalities share no land border, so a " *
-                "contiguity matrix including them cannot be row-standardised; " *
-                "use the mainland set or a neighbour-count weighting."))
+                "). A municipality alone on its island (Vila do Porto, Santa " *
+                "Cruz da Graciosa, Horta, Corvo, Porto Santo) has no contiguous " *
+                "neighbour, so a contiguity matrix including one cannot be " *
+                "row-standardised; use the mainland set or a neighbour-count weighting."))
         end
         W = Diagonal(1 ./ rs) * W
     end

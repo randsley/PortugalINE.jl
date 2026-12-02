@@ -21,7 +21,7 @@ using JSON3
 using Printf
 using SparseArrays: findnz
 
-export ptm06_to_wgs84, write_webmap
+export ptm06_to_wgs84, ptra08_utm_to_wgs84, write_webmap
 
 # --- EPSG:3763 (PT-TM06/ETRS89) to longitude and latitude ---------------------
 #
@@ -35,7 +35,9 @@ const _F_GRS80 = 1 / 298.257222101
 const _LAT0 = 39.66825833333333
 const _LON0 = -8.133108333333333
 
-const _TM = let
+# The series coefficients on GRS80, shared by every system below; M0 is the
+# meridian distance of the origin's latitude, zero for UTM.
+function _tm_params(lat0, lon0, k0, fe, fn)
     f = _F_GRS80; n = f / (2 - f); e = sqrt(f * (2 - f))
     A = _A_GRS80 / (1 + n) * (1 + n^2 / 4 + n^4 / 64)
     α = (n / 2 - 2n^2 / 3 + 5n^3 / 16 + 41n^4 / 180,
@@ -50,10 +52,32 @@ const _TM = let
          7n^2 / 3 - 8n^3 / 5 - 227n^4 / 45,
          56n^3 / 15 - 136n^4 / 35,
          4279n^4 / 630)
-    φ0 = deg2rad(_LAT0)
+    φ0 = deg2rad(lat0)
     χ0 = atan(sinh(asinh(tan(φ0)) - e * atanh(e * sin(φ0))))
     M0 = A * (χ0 + sum(α[j] * sin(2j * χ0) for j in 1:4))
-    (; A, β, δ, M0)
+    return (; A, β, δ, M0, lon0 = Float64(lon0), k0 = Float64(k0), fe = Float64(fe), fn = Float64(fn))
+end
+
+const _TM = _tm_params(_LAT0, _LON0, 1.0, 0.0, 0.0)
+
+# The Azores and Madeira: PTRA08 (GRS80) UTM, scale 0.9996, false easting
+# 500 km, origin on the equator. CAOP's island GeoPackages use these.
+const _UTM = Dict("EPSG:5014" => _tm_params(0.0, -33.0, 0.9996, 500_000.0, 0.0),   # zone 25N, Azores west
+                  "EPSG:5015" => _tm_params(0.0, -27.0, 0.9996, 500_000.0, 0.0),   # zone 26N, Azores centre and east
+                  "EPSG:5016" => _tm_params(0.0, -15.0, 0.9996, 500_000.0, 0.0))   # zone 28N, Madeira
+
+function _tm_inverse(P, x, y)
+    (; A, β, δ, M0, lon0, k0, fe, fn) = P
+    ξ = ((y - fn) / k0 + M0) / A; η = (x - fe) / k0 / A
+    ξ′ = ξ; η′ = η
+    for j in 1:4
+        ξ′ -= β[j] * sin(2j * ξ) * cosh(2j * η)
+        η′ -= β[j] * cos(2j * ξ) * sinh(2j * η)
+    end
+    χ = asin(sin(ξ′) / cosh(η′))
+    φ = χ + sum(δ[j] * sin(2j * χ) for j in 1:4)
+    λ = deg2rad(lon0) + atan(sinh(η′), cos(ξ′))
+    return (rad2deg(λ), rad2deg(φ))
 end
 
 """
@@ -63,29 +87,37 @@ Convert a point in EPSG:3763 (PT-TM06/ETRS89, metres: the coordinates of
 CAOP's mainland GeoPackages) to longitude and latitude in degrees. Pure Julia,
 checked against PROJ to 1e-9 degrees (a tenth of a millimetre).
 """
-function ptm06_to_wgs84(x::Real, y::Real)
-    (; A, β, δ, M0) = _TM
-    ξ = (y + M0) / A; η = x / A
-    ξ′ = ξ; η′ = η
-    for j in 1:4
-        ξ′ -= β[j] * sin(2j * ξ) * cosh(2j * η)
-        η′ -= β[j] * cos(2j * ξ) * sinh(2j * η)
-    end
-    χ = asin(sin(ξ′) / cosh(η′))
-    φ = χ + sum(δ[j] * sin(2j * χ) for j in 1:4)
-    λ = deg2rad(_LON0) + atan(sinh(η′), cos(ξ′))
-    return (rad2deg(λ), rad2deg(φ))
+ptm06_to_wgs84(x::Real, y::Real) = _tm_inverse(_TM, Float64(x), Float64(y))
+
+"""
+    ptra08_utm_to_wgs84(x, y, crs) -> (lon, lat)
+
+Convert a point in one of the coordinate systems of CAOP's island GeoPackages
+to longitude and latitude in degrees: `crs` is `"EPSG:5014"` (PTRA08 / UTM
+zone 25N, the Azores' western group), `"EPSG:5015"` (zone 26N, the central and
+eastern groups) or `"EPSG:5016"` (zone 28N, Madeira). The same transverse
+Mercator inverse as [`ptm06_to_wgs84`](@ref), checked against PROJ. PTRA08 is
+taken as WGS84.
+"""
+function ptra08_utm_to_wgs84(x::Real, y::Real, crs::AbstractString)
+    P = get(_UTM, crs, nothing)
+    P === nothing && throw(ArgumentError(
+        "crs must be one of $(join(sort(collect(keys(_UTM))), ", ")) (PTRA08 / UTM, CAOP's " *
+        "island GeoPackages); got $(repr(crs))."))
+    return _tm_inverse(P, Float64(x), Float64(y))
 end
 
-const _CRS = ("EPSG:3763", "EPSG:4326")
+const _CRS = ("EPSG:3763", "EPSG:4326", "EPSG:5014", "EPSG:5015", "EPSG:5016")
 
 function _projector(crs::AbstractString)
     crs == "EPSG:3763" && return p -> ptm06_to_wgs84(p[1], p[2])
     crs == "EPSG:4326" && return p -> (Float64(p[1]), Float64(p[2]))
+    haskey(_UTM, crs) && return (P = _UTM[crs]; p -> _tm_inverse(P, Float64(p[1]), Float64(p[2])))
     throw(ArgumentError(
-        "crs must be one of $(join(_CRS, ", ")), the systems CAOP's mainland files " *
-        "use (the GeoPackages are EPSG:3763, DGT's OGC API serves EPSG:4326); got " *
-        "$(repr(crs)). The boundaries do not record it, so it is not guessed."))
+        "crs must be one of $(join(_CRS, ", ")): CAOP's mainland GeoPackages are " *
+        "EPSG:3763, DGT's OGC API serves EPSG:4326, and the island GeoPackages are " *
+        "EPSG:5014 and 5015 (the Azores) and 5016 (Madeira); got $(repr(crs)). The " *
+        "boundaries do not record it, so it is not guessed."))
 end
 
 # --- polygons from flat rings ---------------------------------------------------
@@ -341,9 +373,10 @@ Write what a browser map needs, for the units of a panel or a dataset:
 - `<name>_WEBMAP.md`: provenance, both credits, and how the geometry was
   changed.
 
-`crs` is the boundaries' coordinate system, `"EPSG:3763"` for CAOP's mainland
-GeoPackages and `"EPSG:4326"` for DGT's OGC API; it is required because the
-boundaries do not record it. The geometry is for display: weights come from the
+`crs` is the boundaries' coordinate system: `"EPSG:3763"` for CAOP's mainland
+GeoPackages, `"EPSG:4326"` for DGT's OGC API, and `"EPSG:5014"`, `"EPSG:5015"`
+(the Azores) or `"EPSG:5016"` (Madeira) for CAOP's island GeoPackages. It is
+required because the boundaries do not record it. The geometry is for display: weights come from the
 GAL files, which use the exact vertices.
 """
 function write_webmap end

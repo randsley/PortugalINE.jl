@@ -42,8 +42,8 @@ no neighbours is named in the error rather than divided by zero.
 
 ## The islands
 
-The 30 island municipalities have data and no land neighbours. CAOP serves the
-mainland as its own collection, so the usual join silently settles on 278
+The 30 island municipalities have data and no land border with the mainland.
+CAOP serves the mainland as its own collection, so the usual join silently settles on 278
 units — which is the right answer and the wrong way to reach it. Every unit
 dropped is recorded on the dataset, and the ones dropped for being islands are
 counted separately from the ones dropped for anything else, because the second

@@ -17,7 +17,7 @@
 #   portugal_municipalities_PROVENANCE.md  both citations, contents, caveats
 #
 # Why 308 attribute rows against 278 weights rows: the islands have figures and
-# no land neighbours. Carrying them in the CSV with a `mainland` column makes
+# no land border with the mainland (five of them have no neighbour at all). Carrying them in the CSV with a `mainland` column makes
 # the choice explicit; putting them in the matrix would give 30 zero rows that
 # cannot be row-standardised.
 #
@@ -148,7 +148,7 @@ function main(args)
     b = read_caop_geojson(src)
     length(b) == 278 || error(
         "expected the 278 mainland municipalities, read $(length(b)). The " *
-        "islands are a separate CAOP collection and have no land neighbours, " *
+        "islands are a separate CAOP collection with no land border to the mainland, " *
         "so they must not be mixed in here.")
     perm = sortperm(b.codes)
     b = b[perm]
@@ -246,7 +246,7 @@ function main(args)
         println(io)
         println(io, "## Three things to know before modelling")
         println(io)
-        println(io, "**The islands have no land neighbours.** Of the 308 municipalities, ",
+        println(io, "**The islands have no land border with the mainland.** Of the 308 municipalities, ",
                 length(dicos) - nmain, " are")
         println(io, "in Madeira and the Azores. That is why the weights files cover the ",
                 nmain)

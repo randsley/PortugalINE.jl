@@ -34,6 +34,34 @@ end
     end
 end
 
+@testset "the islands' PTRA08 / UTM to longitude and latitude, against PROJ" begin
+    # pyproj 3.8.0 (PROJ 9.8.1), EPSG:5014/5015/5016 -> EPSG:4326, always_xy,
+    # 2026-12-02. Points at the zone origin and at the extremes of the island
+    # municipalities' centroids in CAOP2024.
+    ref = Dict(
+        "EPSG:5014" => [((500000.00, 0.00), (-33.0000000000, 0.0000000000)),
+                        ((653737.04, 4364202.70), (-31.2141881502, 39.4136487292)),   # Flores
+                        ((662394.76, 4396167.56), (-31.1058538982, 39.6999238684)),   # Corvo
+                        ((640000.00, 4380000.00), (-31.3703759421, 39.5582741520))],
+        "EPSG:5015" => [((500000.00, 0.00), (-27.0000000000, 0.0000000000)),
+                        ((351898.12, 4093484.14), (-28.6639217180, 36.9758239567)),
+                        ((669181.25, 4323054.39), (-25.0451927314, 39.0401868483)),
+                        ((480000.00, 4280000.00), (-27.2298993878, 38.6683577065)),
+                        ((640000.00, 4180000.00), (-25.4107083858, 37.7566096646))],   # São Miguel
+        "EPSG:5016" => [((500000.00, 0.00), (-15.0000000000, 0.0000000000)),
+                        ((295589.23, 3606993.65), (-17.1777369290, 32.5815683868)),
+                        ((374558.50, 3659475.85), (-16.3437897875, 33.0666260100)),   # Porto Santo
+                        ((320000.00, 3620000.00), (-16.9203104112, 32.7030687672))])  # Madeira island
+    for (crs, pts) in ref, ((x, y), (lon, lat)) in pts
+        l1, l2 = ptra08_utm_to_wgs84(x, y, crs)
+        @test abs(l1 - lon) < 1e-9 && abs(l2 - lat) < 1e-9
+        # write_webmap's projector agrees with the exported function.
+        @test PortugalINE.Web._projector(crs)((x, y)) == (l1, l2)
+    end
+    @test_throws r"EPSG:5014, EPSG:5015, EPSG:5016" ptra08_utm_to_wgs84(0, 0, "EPSG:3763")
+    @test_throws r"island GeoPackages are" PortugalINE.Web._projector("EPSG:32626")
+end
+
 @testset "shared borders become shared arcs, and decode exactly" begin
     flat = [_open(r) for rs in PB.rings for r in rs]
     arcs, refs = _topology(flat)

@@ -242,9 +242,10 @@ district(code::AbstractString) =
 
 Whether a municipality or parish is on the mainland or in the autonomous
 regions, by district number. This distinction is not cosmetic: the 30 island municipalities
-share no land border with anything, so in a contiguity weights matrix over all
-308 they are isolated vertices whose rows are entirely zero. Row-standardising
-such a matrix divides by zero. Decide between the 278 mainland municipalities
+share no land border with the mainland, and five of them (one alone on each of
+Santa Maria, Graciosa, Faial, Corvo and Porto Santo) share none with anything,
+so in a contiguity weights matrix over all 308 those five are isolated vertices
+whose rows are entirely zero. Row-standardising such a matrix divides by zero. Decide between the 278 mainland municipalities
 and a distance- or neighbour-count-based weighting before building `W`, rather
 than discovering it in a singular matrix.
 """
