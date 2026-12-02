@@ -32,7 +32,7 @@ using .Web
 export Codes, Indicators, Boundaries, Join, Panel, Web
 export MunicipalDataset, join_municipal, spatial_weights, model_matrix,
        write_dataset, dropped, notes
-export PanelDataset, join_panel, panel_matrices, write_panel
+export PanelDataset, join_panel, panel_matrices, write_panel, SplicedIndicator, splice_indicators
 export ptm06_to_wgs84, write_webmap
 export INE_ATTRIBUTION, DimensionCategory, Dimension, Indicator, IndicatorData,
        CatalogueEntry,

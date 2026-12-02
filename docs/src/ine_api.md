@@ -83,6 +83,35 @@ No authentication.
 - **`start` and `count` are ignored**: the full body comes back every time. There is no row
   pagination; batch by periods instead.
 
+## Successor series
+
+- **Municipal series moved to the NUTS 2024 map in 2023, under new codes.** The old indicator
+  stops and a new one starts, with the same title (up to punctuation: P80/P20 0009947 reads
+  `(P80/P20) ( N.º)`, its successor 0012716 `(P80/P20 - N.º)`). Some pairs overlap, others do
+  not (checked 2026-12-02):
+
+  | old | new | overlap | on the overlap |
+  |---|---|---|---|
+  | 0009934 median income, 2015-2021 | 0012749, 2018-2024 | 2018-2021 | equal, except 2 municipalities in 2019 that differ by 1 euro |
+  | 0009942 Gini, 0009947 P80/P20, 2015-2021 | 0012744, 0012716, 2018-2024 | 2018-2021 | equal |
+  | 0008272 population by age, 2011-2023 | 0012917, 2021-2025 | 2021-2023 | equal |
+  | 0008251 RSI beneficiaries, 2011-2022 | 0013417, 2023-2025 | none | - |
+  | 0010278 unemployment-benefit beneficiaries, 2014-2022 | 0013383, 2023-2025 | none | - |
+
+  Without an overlap, check against a national series that spans the break: the sum over the
+  308 municipalities is 99.90-99.94% of the national RSI count 0005982, and within 0.2% of the
+  national unemployment-benefit count 0004348, in every year 2015-2025.
+- **A successor can be revised when its predecessor is not.** The RSI rate per 1000 residents
+  aged 15-64 (0008339, to 2022, last updated 2023-08-29) and its successor (0013420, from
+  2023) have different denominators: 0013420's Dim1 note says its 2023-2024 values were revised
+  after the population estimates of 2026-06-22. The old rate also cannot be rebuilt from the
+  published counts: count (0008251) per 1000 residents aged 15-64 (0008272) is about 13 per
+  mille above it, so its numerator is a subset of beneficiaries that the published age bands
+  (0010297: under 25, 25-39, 40-54, 55 and over) do not isolate.
+- **The population estimates change method in 2021.** The Dim1 note of 0008272 and 0012917:
+  from 2021 the annual estimates are based on administrative records; up to 2020 they are
+  final and based on the earlier censuses. Every per-capita figure carries that break.
+
 ## Dimensions and filters
 
 - `Dim1` is always the period and `Dim2` the geography.

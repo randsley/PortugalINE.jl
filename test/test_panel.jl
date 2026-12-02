@@ -141,3 +141,47 @@ end
     @test occursin("reference periods 2018 to 2019", prov)
     @test occursin("Direção-Geral do Território", prov)
 end
+
+@testset "splice_indicators: successor series, checked before joining" begin
+    # An old series 2018-2019 and its successor 2019-2020, equal on 2019.
+    old = extract("0008251", [(p, k, Float64(i)) for p in ("2018", "2019") for (i, k) in enumerate(K)])
+    new = extract("0013417", [(p, k, Float64(i)) for p in ("2019", "2020") for (i, k) in enumerate(K)])
+    s = splice_indicators(old, new; level = :parish)
+    @test s.overlap == ["2019"] && s.compared == 10 && s.maxdiff == 0
+    @test occursin("10 values agree on 2019", sprint(show, s))
+    p = join_panel(PB, :x => s; periods = ["2018", "2019", "2020"])
+    @test p.column_sources == [["0008251" => ["2018"], "0013417" => ["2019", "2020"]]]
+    @test p.varcds == ["0008251"]
+    @test occursin("indicators 0008251, 0013417", ine_citation(p))
+    prov = read(last(write_panel(mktempdir(), p; name = "sp")), String)
+    @test occursin("| `x` | 0008251 (2018) + 0013417 (2019-2020) |", prov)
+    @test occursin("## Spliced columns", prov)
+    @test occursin("0008251 for 2018, 0013417 for 2019-2020. Where the series overlap (2019), 10 unit values were compared and all are equal.", prov)
+    # An unspliced panel has no such section.
+    p1 = join_panel(PB, :income => INC; periods = ["2018"])
+    @test p1.splices == [""] && !occursin("Spliced", read(last(write_panel(mktempdir(), p1)), String))
+
+    # A disagreement on the overlap is refused and named; atol admits rounding only.
+    off = extract("0013417", [(p, k, Float64(i) + (k == K[3] ? 1 : 0)) for p in ("2019", "2020") for (i, k) in enumerate(K)])
+    e = try; splice_indicators(old, off; level = :parish); catch e; e; end
+    @test e isa ArgumentError && occursin("disagree in 2019 for 1 unit(s): $(K[3]) (3.0 against 4.0)", e.msg)
+    @test splice_indicators(old, off; level = :parish, atol = 1).maxdiff == 1
+    # A value in one series and not the other is a disagreement too.
+    gap = extract("0013417", [(p, k, (p == "2019" && k == K[2]) ? missing : Float64(i)) for p in ("2019", "2020") for (i, k) in enumerate(K)])
+    @test_throws r"a value only in 0008251" splice_indicators(old, gap; level = :parish)
+
+    # No overlap: refused without a reason, which then reaches the provenance.
+    late = extract("0013417", [("2020", k, Float64(i)) for (i, k) in enumerate(K)])
+    @test_throws r"share no period.*Give `reason`" splice_indicators(old, late; level = :parish)
+    s2 = splice_indicators(old, late; level = :parish, reason = "same definition")
+    p2 = join_panel(PB, :x => s2; periods = ["2018", "2019", "2020"])
+    @test occursin("Why the splice is sound: same definition", only(p2.splices))
+    @test_throws r"covers period \"2021\"" join_panel(PB, :x => s2; periods = ["2021"])
+
+    # Filters, languages, a repeated indicator, the level.
+    other = extract("0013417", [("2020", k, 1.0) for k in K]; dims = Dict(3 => "T"))
+    @test_throws r"different dimension filters" splice_indicators(old, other; level = :parish, reason = "r")
+    @test_throws r"given twice" splice_indicators(old, old; level = :parish)
+    @test_throws ArgumentError splice_indicators(old)
+    @test_throws r"checked at level :municipality" join_panel(PB, :x => splice_indicators(old, late; reason = "r"); periods = ["2018"])
+end

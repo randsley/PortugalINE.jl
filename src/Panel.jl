@@ -20,6 +20,16 @@ and is counted apart ([`dropped`](@ref)`(p).empty`) so the real gaps stand out.
 A unit with a boundary and a value in the extract but missing from another
 extract or period is a real gap, and is named.
 
+## Successor series
+
+INE replaces indicators: a municipal series on the NUTS 2013 map stops in 2022
+and its successor on the NUTS 2024 map starts in 2023, under a new code. A
+column normally holds one indicator, so its periods are comparable.
+[`splice_indicators`](@ref) is the one way to join two: it compares the
+series where they overlap and refuses on any disagreement, and where they do
+not overlap it asks for the reason the splice is sound, which the provenance
+file then carries.
+
 ## Missing values
 
 Units are kept whatever their values; a suppressed cell stays `missing` in its
@@ -42,7 +52,7 @@ using ..Join: _filter_text, _csv_field, _num
 import ..Join: dropped, notes
 import ..Indicators: ine_citation
 
-export PanelDataset, join_panel, panel_matrices, write_panel
+export PanelDataset, join_panel, panel_matrices, write_panel, SplicedIndicator, splice_indicators
 
 """
     PanelDataset
@@ -58,7 +68,9 @@ Units by periods, aligned with one contiguity structure.
 | `boundaries` | the geometry, subset and reordered to `keys` |
 | `adjacency` | **binary** contiguity in `keys` order |
 | `criterion` | `:queen` or `:rook` |
-| `varcds`, `filters`, `languages`, `column_extracted` | per column: the INE indicator, the dimension filter, the language, the earliest extraction timestamp of its extracts |
+| `varcds`, `filters`, `languages`, `column_extracted` | per column: the INE indicator (the first, for a spliced column), the dimension filter, the language, the earliest extraction timestamp of its extracts |
+| `column_sources` | per column: `varcd => periods` for each indicator the column uses, in period order |
+| `splices` | per column: what [`splice_indicators`](@ref) checked, or `""` for a single indicator |
 
 `dropped(p)` and `notes(p)` say what the join left out and why.
 """
@@ -74,6 +86,8 @@ struct PanelDataset
     filters::Vector{Dict{Int, String}}
     languages::Vector{String}
     column_extracted::Vector{String}
+    column_sources::Vector{Vector{Pair{String, Vector{String}}}}
+    splices::Vector{String}
     dropped_geometry::Vector{String}
     dropped_data::Vector{String}
     dropped_islands::Vector{String}
@@ -123,15 +137,139 @@ Base.show(io::IO, p::PanelDataset) =
     print(io, "PanelDataset(", length(p), " x ", length(p.periods), ", ",
           length(p.columns), " indicators)")
 
+"""
+    SplicedIndicator
+
+Two or more INE indicators joined into one column by
+[`splice_indicators`](@ref): which indicator serves each period, and what was
+checked before joining them.
+"""
+struct SplicedIndicator
+    parts::Vector{IndicatorData}
+    source::Dict{String, Int}          # period => index into parts
+    level::Symbol
+    overlap::Vector{String}            # periods that neighbouring parts share
+    compared::Int                      # unit values compared on the overlap
+    maxdiff::Float64
+    atol::Float64
+    reason::String
+end
+
+Base.show(io::IO, s::SplicedIndicator) =
+    print(io, "SplicedIndicator(", join([d.varcd for d in s.parts], " + "), ", ",
+          isempty(s.overlap) ? "no overlap" :
+              "$(s.compared) values agree on $(join(s.overlap, ", "))", ")")
+
+_span(ps) = length(ps) == 1 ? only(ps) : string(first(ps), "-", last(ps))
+
+"""
+    splice_indicators(parts::IndicatorData...; level = :municipality, reason = "", atol = 0.0)
+        -> SplicedIndicator
+
+Join successive INE indicators into one panel column: `parts` in time order,
+such as a series on the NUTS 2013 map and its successor on the NUTS 2024 map.
+Pass the result to [`join_panel`](@ref) in place of an extract.
+
+It refuses, with an `ArgumentError` that names the cause, if:
+
+- the parts differ in dimension filter or language;
+- two neighbouring parts share a period and a unit's values differ there by
+  more than `atol`, or the unit has a value in one part and not the other;
+- two neighbouring parts share no period and `reason` is empty. With no
+  overlap nothing can be compared, so say why the splice is sound (the same
+  definition, a national total that agrees across the break). `reason` goes
+  into the provenance file.
+
+Where parts overlap, a period is taken from the **later** part.
+
+```julia
+old = indicator_data("0008251"; period = string.(2015:2022))   # NUTS 2013 map
+new = indicator_data("0013417"; period = string.(2023:2024))   # NUTS 2024 map
+rsi = splice_indicators(old, new; reason = "the same definition and source; ...")
+p   = join_panel(b, :rsi => rsi; periods = string.(2015:2024))
+```
+"""
+function splice_indicators(parts::IndicatorData...; level::Symbol = :municipality,
+                           reason::AbstractString = "", atol::Real = 0.0)
+    length(parts) >= 2 || throw(ArgumentError("splice_indicators needs at least two indicators."))
+    level in (:municipality, :parish) || throw(ArgumentError(
+        "level must be :municipality or :parish, got $(repr(level))."))
+    atol >= 0 || throw(ArgumentError("atol must be non-negative, got $atol."))
+    ds = collect(IndicatorData, parts)
+    length(unique(d.varcd for d in ds)) == length(ds) || throw(ArgumentError(
+        "an indicator is given twice ($(join([d.varcd for d in ds], ", "))); to join " *
+        "one indicator's periods, give join_panel a vector of its extracts."))
+    length(unique(d.dimensions for d in ds)) == 1 || throw(ArgumentError(
+        "the parts use different dimension filters (" *
+        join(["$(d.varcd): $(_filter_text(d.dimensions))" for d in ds], "; ") *
+        "); a spliced column needs one filter. A successor indicator can number its " *
+        "dimensions differently: compare the metadata and filter each to the same category."))
+    length(unique(d.language for d in ds)) == 1 || throw(ArgumentError(
+        "the parts were requested in different languages (" *
+        join(["$(d.varcd): $(d.language)" for d in ds], "; ") * ")."))
+    overlap = String[]; compared = 0; maxdiff = 0.0
+    for j in 1:length(ds)-1
+        a, b = ds[j], ds[j+1]
+        ov = sort(intersect(a.periods, b.periods))
+        if isempty(ov)
+            isempty(strip(reason)) && throw(ArgumentError(
+                "$(a.varcd) ($(_span(sort(a.periods)))) and $(b.varcd) " *
+                "($(_span(sort(b.periods)))) share no period, so nothing can be compared. " *
+                "Give `reason`: why the two series measure the same thing (definition, " *
+                "source, a total that agrees across the break). It goes into the provenance file."))
+            continue
+        end
+        for p in ov
+            va = _unit_values(a, level; period = p); vb = _unit_values(b, level; period = p)
+            A = Dict(zip(va.key, va.value)); B = Dict(zip(vb.key, vb.value))
+            bad = String[]
+            for k in sort(collect(union(keys(A), keys(B))))
+                x = get(A, k, missing); y = get(B, k, missing)
+                ismissing(x) && ismissing(y) && continue
+                if ismissing(x) || ismissing(y)
+                    push!(bad, string(k, " (a value only in ", ismissing(x) ? b.varcd : a.varcd, ")"))
+                elseif abs(x - y) > atol
+                    push!(bad, string(k, " (", x, " against ", y, ")"))
+                else
+                    compared += 1; maxdiff = max(maxdiff, abs(x - y))
+                end
+            end
+            isempty(bad) || throw(ArgumentError(
+                "$(a.varcd) and $(b.varcd) disagree in $p for $(length(bad)) unit(s): " *
+                join(first(bad, 8), ", ") * (length(bad) > 8 ? ", ..." : "") *
+                ". They are not the same series there. Raise atol only if the difference is rounding."))
+        end
+        union!(overlap, ov)
+    end
+    source = Dict{String, Int}()
+    for (j, d) in enumerate(ds), p in d.periods
+        source[p] = j            # a later part overwrites: on an overlap the later series serves
+    end
+    return SplicedIndicator(ds, source, level, sort(overlap), compared, maxdiff,
+                            Float64(atol), String(strip(reason)))
+end
+
+function _splice_text(s::SplicedIndicator, pers)
+    used = [s.parts[j].varcd => [p for p in pers if s.source[p] == j] for j in eachindex(s.parts)]
+    t = join(["$(v) for $(_span(ps))" for (v, ps) in used if !isempty(ps)], ", ")
+    chk = isempty(s.overlap) ? "" :
+        string(" Where the series overlap (", join(s.overlap, ", "), "), ", s.compared,
+               " unit values were compared", s.maxdiff == 0 ? " and all are equal." :
+               @sprintf(" and agree within %g (largest difference %g).", s.atol, s.maxdiff))
+    return string(t, ".", chk, isempty(s.reason) ? "" : " Why the splice is sound: " * s.reason)
+end
+
 # One column's extracts: a single IndicatorData or a vector of them, one
-# indicator and one filter, each period held by exactly one extract.
+# indicator and one filter, each period held by exactly one extract; or a
+# SplicedIndicator, already checked.
 function _column_sources(nm::Symbol, v)
+    v isa SplicedIndicator && return v
     ds = v isa IndicatorData ? [v] :
          v isa AbstractVector && all(x -> x isa IndicatorData, v) && !isempty(v) ?
             collect(IndicatorData, v) :
          throw(ArgumentError(
-             "the value of $(repr(nm)) must be an IndicatorData or a vector of them; " *
-             "got $(typeof(v))."))
+             "the value of $(repr(nm)) must be an IndicatorData, a vector of them or a " *
+             "SplicedIndicator; got $(typeof(v))."))
     length(unique(d.varcd for d in ds)) == 1 || throw(ArgumentError(
         "$(repr(nm)) mixes indicators $(join(unique(d.varcd for d in ds), ", ")); " *
         "a column holds one indicator."))
@@ -141,6 +279,16 @@ function _column_sources(nm::Symbol, v)
         "; a column holds one filter, or its periods would not be comparable."))
     return ds
 end
+
+function _extract_for(nm, s::SplicedIndicator, period)
+    haskey(s.source, period) || throw(ArgumentError(
+        "no part of the spliced $(repr(nm)) ($(join([d.varcd for d in s.parts], " + "))) " *
+        "covers period $(repr(period)); they cover " *
+        join(sort(collect(keys(s.source))), ", ") * "."))
+    return s.parts[s.source[period]]
+end
+
+_parts(src) = src isa SplicedIndicator ? src.parts : src
 
 function _extract_for(nm, ds, period)
     hits = [d for d in ds if period in d.periods]
@@ -159,8 +307,9 @@ Join indicators over several `periods` (labels, such as `["2018", "2019"]`) to
 boundaries, keeping the units present in the boundaries and in every indicator
 in every period. Each `spec` is `:column_name => data`, where `data` is one
 [`IndicatorData`](@ref) holding all the periods (an unfiltered request) or a
-vector of them (one request per period). A column holds one indicator with one
-dimension filter, so its periods are comparable.
+vector of them (one request per period), or a [`SplicedIndicator`](@ref) from
+[`splice_indicators`](@ref). A column holds one indicator with one dimension
+filter, so its periods are comparable, unless it is spliced, which is checked first.
 
 ```julia
 b   = read_caop_geojson("caop2024_freguesias.json"; level = :parish, edition = "CAOP2024")
@@ -183,13 +332,17 @@ function join_panel(b::MunicipalBoundaries, specs::Pair...;
     level = b.level
     keyname = level === :parish ? "DICOFRE" : "DICO"
 
-    cols = Symbol[]; sources = Vector{IndicatorData}[]
+    cols = Symbol[]; sources = Any[]
     for s in specs
         nm = first(s)
         nm isa Symbol || throw(ArgumentError(
             "each indicator needs a Symbol column name, as `:births => data`; got $(repr(nm))."))
         nm in cols && throw(ArgumentError("column $(repr(nm)) was given twice."))
-        push!(cols, nm); push!(sources, _column_sources(nm, last(s)))
+        src = _column_sources(nm, last(s))
+        src isa SplicedIndicator && src.level !== level && throw(ArgumentError(
+            "the spliced $(repr(nm)) was checked at level $(repr(src.level)), but the " *
+            "boundaries are at $(repr(level)); splice again with level = $(repr(level))."))
+        push!(cols, nm); push!(sources, src)
     end
 
     # Reduce every (column, period) to its units, keyed by DICO or DICOFRE.
@@ -271,6 +424,18 @@ function join_panel(b::MunicipalBoundaries, specs::Pair...;
         namediff == 1 ? "" : "s", " differ from the first spelling, which is kept. The ",
         keyname, " join is unaffected"))
 
+    # Per column, which indicator serves which periods.
+    colsrc = Vector{Pair{String, Vector{String}}}[]
+    for (nm, src) in zip(cols, sources)
+        cs = Pair{String, Vector{String}}[]
+        for p in pers
+            v = _extract_for(nm, src, p).varcd
+            isempty(cs) || first(last(cs)) != v ? push!(cs, v => [p]) : push!(last(last(cs)), p)
+        end
+        push!(colsrc, cs)
+    end
+    spl = [src isa SplicedIndicator ? _splice_text(src, pers) : "" for src in sources]
+
     pick = [findfirst(==(k), b.codes) for k in common]
     bsub = b[pick]
     A = contiguity(bsub; criterion, standardize = false)
@@ -281,10 +446,11 @@ function join_panel(b::MunicipalBoundaries, specs::Pair...;
 
     return PanelDataset(common, names, pers, NamedTuple{Tuple(cols)}(Tuple(mats)),
                         bsub, A, criterion,
-                        [ds[1].varcd for ds in sources],
-                        [copy(ds[1].dimensions) for ds in sources],
-                        [ds[1].language for ds in sources],
-                        [minimum(d.extracted for d in ds) for ds in sources],
+                        [_parts(src)[1].varcd for src in sources],
+                        [copy(_parts(src)[1].dimensions) for src in sources],
+                        [_parts(src)[1].language for src in sources],
+                        [minimum(d.extracted for d in _parts(src)) for src in sources],
+                        colsrc, spl,
                         dropped_geom, dropped_data, dropped_islands, dropped_empty, note)
 end
 
@@ -358,7 +524,7 @@ INE's required citation for the panel's indicators and periods, then DGT's
 credit for the boundaries.
 """
 function ine_citation(p::PanelDataset)
-    vs = sort(unique(p.varcds))
+    vs = sort(unique(first(c) for cs in p.column_sources for c in cs))
     gone = [String(k) for (k, ex) in zip(keys(p.columns), p.column_extracted) if isempty(ex)]
     isempty(gone) || throw(ArgumentError("cannot cite the panel: no extraction date " *
         "recorded for column(s) $(join(gone, ", ")), and INE's citation needs one."))
@@ -456,10 +622,22 @@ function write_panel(dir::AbstractString, p::PanelDataset;
         println(io, "|---|---|---|---|---|---|")
         for (j, k) in enumerate(keys(p.columns))
             ex = p.column_extracted[j]
-            println(io, "| `", k, "` | ", p.varcds[j], " | ", _filter_text(p.filters[j]),
+            ind = length(p.column_sources[j]) == 1 ? p.varcds[j] :
+                  join(["$(v) ($(_span(ps)))" for (v, ps) in p.column_sources[j]], " + ")
+            println(io, "| `", k, "` | ", ind, " | ", _filter_text(p.filters[j]),
                     " | ", isempty(p.languages[j]) ? "not recorded" : p.languages[j],
                     " | ", isempty(ex) ? "not recorded" : first(ex, 10),
                     " | ", count(ismissing, p.columns[k]), " |")
+        end
+        if any(!isempty, p.splices)
+            println(io)
+            println(io, "## Spliced columns")
+            println(io)
+            println(io, "These columns join successive INE indicators (`splice_indicators`).")
+            println(io)
+            for (j, k) in enumerate(keys(p.columns))
+                isempty(p.splices[j]) || println(io, "- `", k, "`: ", p.splices[j])
+            end
         end
         println(io)
         println(io, "## Boundaries")

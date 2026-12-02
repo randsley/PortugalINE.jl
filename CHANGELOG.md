@@ -6,6 +6,15 @@ is `0.1.0-DEV`. Dates are those of the commits.
 ## Unreleased
 
 ### Added
+- **Spliced panel columns**: `splice_indicators` joins an INE indicator to its
+  successor (the municipal series that moved to the NUTS 2024 map in 2023
+  under new codes) into one `join_panel` column. It refuses on a different
+  filter or language, on any disagreement where the series overlap (beyond
+  `atol`), and on series with no common period unless given a `reason`, which
+  the provenance file records. `PanelDataset` gains `column_sources` (which
+  indicator serves which periods) and `splices`; the citation lists every
+  indicator used. New script `build_municipal_poverty_panel_2024.jl`, and a
+  "Successor series" section in the INE behaviour page. (2026-12-02)
 - **INE's API: verified behaviour**, a manual page (`docs/src/ine_api.md`): the one
   list of what INE's API does that a client must know (refusals as HTTP 200,
   period labels and codes, throttling 404s, geographic levels and districts,
