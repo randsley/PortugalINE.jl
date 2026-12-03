@@ -17,9 +17,11 @@
 #   portugal_municipalities_PROVENANCE.md  both citations, contents, caveats
 #
 # Why 308 attribute rows against 278 weights rows: the islands have figures and
-# no land border with the mainland (five of them have no neighbour at all). Carrying them in the CSV with a `mainland` column makes
-# the choice explicit; putting them in the matrix would give 30 zero rows that
-# cannot be row-standardised.
+# no land border with the mainland. Among themselves they share 32 queen links,
+# but five are alone on their island, so a matrix over all 308 would have five
+# zero rows that cannot be row-standardised (scripts/build_municipal_webmap.jl
+# checks both counts on CAOP2024). Carrying them in the CSV with a `mainland`
+# column makes the choice explicit.
 #
 # This replaced two earlier scripts, both now removed: a pyptine-based Python
 # extract written before layer 2 existed, and a separate weights builder that
@@ -250,9 +252,12 @@ function main(args)
                 length(dicos) - nmain, " are")
         println(io, "in Madeira and the Azores. That is why the weights files cover the ",
                 nmain)
-        println(io, "mainland units and the CSV covers all 308: a contiguity matrix over")
-        println(io, "every row would have ", length(dicos) - nmain, " zero rows and could not be")
-        println(io, "row-standardised. Filter on `mainland`, or use a k-nearest or")
+        println(io, "mainland units and the CSV covers all 308. Among themselves the islands")
+        println(io, "share 32 queen links, but five municipalities are alone on their island")
+        println(io, "(Porto Santo, Vila do Porto, Santa Cruz da Graciosa, Horta, Corvo; both")
+        println(io, "counts checked on CAOP2024 by `scripts/build_municipal_webmap.jl` in")
+        println(io, "PortugalINE.jl), so a contiguity matrix over all 308 would have five")
+        println(io, "zero rows and could not be row-standardised. Filter on `mainland`, or use a k-nearest or")
         println(io, "distance-based weighting that gives every unit neighbours. The column is")
         println(io, "here so the choice is explicit rather than discovered in a singular matrix.")
         println(io)
