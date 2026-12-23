@@ -358,6 +358,11 @@ function _downloader()
     return _DOWNLOADER[]
 end
 
+# The client names itself. Without this Downloads.jl sends "curl/<v> julia/<v>",
+# and since December 2026 INE drops a connection whose agent is curl's and then
+# refuses the address for a while (docs/src/ine_api.md, "Load and throttling").
+_user_agent() = "PortugalINE.jl/$(pkgversion(@__MODULE__)) (Julia INE API client)"
+
 # Write through a temporary file and rename, so an interrupted write cannot
 # leave a truncated response behind to be trusted on the next call.
 function _store(body::AbstractString, url::AbstractString, cache::AbstractString)
@@ -406,7 +411,8 @@ function _download(parse, url::AbstractString; cache, timeout::Real)
         attempt += 1
         try
             body = sprint() do io
-                Downloads.download(url, io; timeout = float(timeout), downloader = _downloader())
+                Downloads.download(url, io; headers = ["User-Agent" => _user_agent()],
+                                   timeout = float(timeout), downloader = _downloader())
             end
             result = parse(body)
             cache === nothing || _store(body, url, cache)

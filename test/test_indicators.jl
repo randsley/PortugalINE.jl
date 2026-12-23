@@ -13,6 +13,7 @@
 # a machine with network access could pass by silently fetching the real thing.
 
 using PortugalINE, Test
+import Sockets
 using PortugalINE.Indicators: _cache_file, _fetch, _clean, _parse_catalogue,
                               _meta_url, _data_url, _catalogue_url
 
@@ -522,6 +523,34 @@ end
     @test I._retryable(err(0))
     @test !I._retryable(err(400)) && !I._retryable(err(403))
     @test !I._retryable(ArgumentError("INE refused the request"))
+end
+
+# INE drops connections from curl's default agent, which is what Downloads.jl
+# sends unless told otherwise. Read off the wire, from a server on this machine.
+@testset "every request names this client, not curl" begin
+    port, server = Sockets.listenany(Sockets.localhost, 8000)
+    body = "ok"
+    served = @async begin
+        sock = Sockets.accept(server)
+        lines = String[]
+        while (l = readline(sock)) != ""
+            push!(lines, l)
+        end
+        write(sock, "HTTP/1.1 200 OK\r\nContent-Length: $(ncodeunits(body))\r\n",
+              "Connection: close\r\n\r\n", body)
+        close(sock)
+        lines
+    end
+    try
+        url = "http://127.0.0.1:$(Int(port))/"
+        @test PortugalINE.Indicators._fetch(identity, url; cache = nothing, timeout = 10) == body
+        agents = filter(l -> startswith(lowercase(l), "user-agent:"), fetch(served))
+        version = pkgversion(PortugalINE)
+        @test version isa VersionNumber
+        @test agents == ["User-Agent: PortugalINE.jl/$version (Julia INE API client)"]
+    finally
+        close(server)
+    end
 end
 
 @testset "several periods in one request" begin

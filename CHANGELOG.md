@@ -95,6 +95,10 @@ is `0.1.0-DEV`. Dates are those of the commits.
   (2026-11-26)
 
 ### Fixed
+- **Requests name this package** (`PortugalINE.jl/<version> (Julia INE API client)`).
+  Julia's default agent starts with `curl/`, which INE began to refuse in December 2026:
+  it dropped the connection and then blocked the address, so every download failed.
+  (2026-12-23)
 - **The islands do have neighbours.** The docs and error texts said the 30
   island municipalities have no land neighbours. They have none on the
   mainland, but queen contiguity within each island file gives 32 links; only

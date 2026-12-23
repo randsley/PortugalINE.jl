@@ -52,6 +52,12 @@ No authentication.
   60 s works).
 - INE resets connections under load, and its gateway answers **504 after 120 s**. A client's
   read timeout must exceed 120 s, or it gives up before INE does.
+- **A client must name itself.** Since some time between 2026-12-07 and 2026-12-15, INE drops
+  requests whose `User-Agent` is curl's default (`curl/8.14.1`, and `curl/8.23.0 julia/1.13`,
+  which Julia's Downloads.jl sends): the connection opens and closes with no response, and
+  further connections from that address then time out. The same request under a client's own
+  name is answered normally (checked 2026-12-23 with curl and with Downloads.jl). How long the
+  address stays refused is not known.
 - Some requests cannot be served within those 120 s at all: Census population **0012295**,
   even fully filtered. **0012276** (Dim3=T, Dim4=T) gives identical totals for all 2,882
   parishes.
