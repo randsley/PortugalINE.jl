@@ -95,6 +95,9 @@ is `0.1.0-DEV`. Dates are those of the commits.
   (2026-11-26)
 
 ### Fixed
+- **`cache_response!` accepts a long response body on macOS.** It asked whether
+  the text was a file, and macOS throws for a string longer than any path. CI
+  now has a macOS job. (2026-12-23)
 - **Requests name this package** (`PortugalINE.jl/<version> (Julia INE API client)`).
   Julia's default agent starts with `curl/`, which INE began to refuse in December 2026:
   it dropped the connection and then blocked the address, so every download failed.

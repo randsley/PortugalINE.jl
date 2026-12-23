@@ -383,6 +383,12 @@ end
     cache_response!(altered, :catalogue, "0014580"; dir = tmp)
     @test catalogue_entry("0014580"; cache = tmp).title == "A TITLE INE NEVER USED"
 
+    # A body too long to be a path is still a body. One 5000-character name is
+    # over the limit on Linux as well as macOS, where `isfile` throws for it.
+    long = "x"^5000
+    out = cache_response!(long, :catalogue, "0014580"; dir = tmp)
+    @test read(out, String) == long
+
     # And clearing it empties the directory.
     @test clear_ine_cache!(dir = tmp) == 1
     @test clear_ine_cache!(dir = tmp) == 0

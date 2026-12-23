@@ -363,6 +363,18 @@ end
 # refuses the address for a while (docs/src/ine_api.md, "Load and throttling").
 _user_agent() = "PortugalINE.jl/$(pkgversion(@__MODULE__)) (Julia INE API client)"
 
+# Whether `s` is the path of a file, for an argument that may be a response body
+# instead. A body can be longer than any path: `isfile` then throws ENAMETOOLONG
+# (on macOS for INE's catalogue entries), and the answer is no.
+function _names_file(s::AbstractString)
+    try
+        return isfile(s)
+    catch e
+        e isa Base.IOError && e.code == Base.UV_ENAMETOOLONG || rethrow()
+        return false
+    end
+end
+
 # Write through a temporary file and rename, so an interrupted write cannot
 # leave a truncated response behind to be trusted on the next call.
 function _store(body::AbstractString, url::AbstractString, cache::AbstractString)
@@ -502,7 +514,7 @@ function cache_response!(path::AbstractString, kind::Symbol,
         throw(ArgumentError("kind must be :metadata, :data or :catalogue, got " *
                             repr(kind) * "."))
     end
-    body = isfile(path) ? read(path, String) : String(path)
+    body = _names_file(path) ? read(path, String) : String(path)
     isempty(body) && throw(ArgumentError(
         "refusing to cache an empty response for $url. A zero-length body " *
         "would be returned as a parse failure on every later call."))
