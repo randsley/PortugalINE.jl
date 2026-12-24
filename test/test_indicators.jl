@@ -14,6 +14,7 @@
 
 using PortugalINE, Test
 import Sockets
+include(joinpath(@__DIR__, "..", "tools", "ine_reachable.jl"))
 using PortugalINE.Indicators: _cache_file, _fetch, _clean, _parse_catalogue,
                               _meta_url, _data_url, _catalogue_url
 
@@ -559,6 +560,34 @@ end
     end
 end
 
+# The checks that need INE first ask whether it answers at all.
+@testset "an unreachable INE is told from a changed one" begin
+    # One canned answer from a server on this machine.
+    function answered(status)
+        port, server = Sockets.listenany(Sockets.localhost, 8100)
+        @async begin
+            sock = Sockets.accept(server)
+            while readline(sock) != "" end
+            write(sock, "HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            close(sock)
+        end
+        try
+            return ine_unreachable("http://127.0.0.1:$(Int(port))/"; attempts = 1, timeout = 10)
+        finally
+            close(server)
+        end
+    end
+    @test answered("200 OK") === nothing
+    @test occursin("403", answered("403 Forbidden"))
+    # Any other status is INE answering: for the checks to judge.
+    @test answered("404 Not Found") === nothing
+    @test answered("503 Service Unavailable") === nothing
+    # Nothing listens on a port just closed.
+    port, server = Sockets.listenany(Sockets.localhost, 8200)
+    close(server)
+    @test ine_unreachable("http://127.0.0.1:$(Int(port))/"; attempts = 2, pause = 0, timeout = 10) isa String
+end
+
 @testset "several periods in one request" begin
     # An unfiltered request gives only the latest period (INE's default,
     # measured 2026-11-26), so several periods are asked for as one
@@ -627,28 +656,40 @@ end
 # ---------------------------------------------------------------------------
 if get(ENV, "PORTUGALINE_LIVE_TESTS", "0") == "1"
     @testset "live: the API still has the shape the fixtures captured" begin
-        live = mktempdir()
-        ind = indicator_metadata("0014580"; cache = live)
-        @test ind.varcd == "0014580"
-        @test [d.number for d in ind.dimensions] == [1, 2]
-        # Geography by its codes; the label's translation is not stable.
-        @test any(c -> c.code == "PT", ind.dimensions[2].categories)
-        @test !isempty(periods(ind))
+        # INE blocks some of GitHub's addresses. That is not drift: skip, and say so.
+        skipped(why) = (println("::warning::live tests skipped: INE unreachable (", why, ")");
+                        @test_skip "INE reachable")
+        why = ine_unreachable()
+        if why !== nothing
+            skipped(why)
+        else try
+            live = mktempdir()
+            ind = indicator_metadata("0014580"; cache = live)
+            @test ind.varcd == "0014580"
+            @test [d.number for d in ind.dimensions] == [1, 2]
+            # Geography by its codes; the label's translation is not stable.
+            @test any(c -> c.code == "PT", ind.dimensions[2].categories)
+            @test !isempty(periods(ind))
 
-        last = ind.dimensions[1].categories[end]
-        d = indicator_data("0014580"; period = last.code, cache = live)
-        # Keyed by the label, filtered by the code: the trap, live.
-        @test d.periods == [last.label]
-        m = municipal_values(d)
-        @test length(m.dico) == 308
-        @test count(!ismissing, m.value) > 300
+            last = ind.dimensions[1].categories[end]
+            d = indicator_data("0014580"; period = last.code, cache = live)
+            # Keyed by the label, filtered by the code: the trap, live.
+            @test d.periods == [last.label]
+            m = municipal_values(d)
+            @test length(m.dico) == 308
+            @test count(!ismissing, m.value) > 300
 
-        e = catalogue_entry("0014580"; cache = live)
-        @test ismunicipal(e)
-        # The Portuguese record is the stable one.
-        ept = catalogue_entry("0014580"; language = "PT", cache = live)
-        @test ept.geo_lastlevel == "Município"
-        @test ept.title == "Poder de compra per capita"
-        @test_throws ArgumentError indicator_metadata("9999999"; cache = live)
+            e = catalogue_entry("0014580"; cache = live)
+            @test ismunicipal(e)
+            # The Portuguese record is the stable one.
+            ept = catalogue_entry("0014580"; language = "PT", cache = live)
+            @test ept.geo_lastlevel == "Município"
+            @test ept.title == "Poder de compra per capita"
+            @test_throws ArgumentError indicator_metadata("9999999"; cache = live)
+        catch e
+            ine_no_answer(e) || rethrow()
+            why = ine_unreachable()
+            why === nothing ? rethrow() : skipped(why)
+        end end
     end
 end

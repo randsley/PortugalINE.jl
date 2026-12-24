@@ -513,6 +513,10 @@ the catalogue against `tools/api_baseline.json`. New keys and catalogue changes
 are warnings, accepted with `--update-baseline`; a missing field, or a level
 spelling `ismunicipal` would reject, fails the run.
 
+INE blocks some of GitHub's addresses. When it cannot be reached, the API check
+and the live suite warn that nothing was checked instead of failing; the API
+check fails once that has gone on for three weeks.
+
 Layers 2 and 4 are also checked against a dataset produced some other way.
 `scripts/verify_against_reference.jl` compared them value by value with the
 extract the pyptine route produced. On 2026-11-06 the two were **identical**:

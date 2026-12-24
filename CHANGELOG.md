@@ -95,6 +95,11 @@ is `0.1.0-DEV`. Dates are those of the commits.
   (2026-11-26)
 
 ### Fixed
+- **An unreachable INE no longer fails the weekly checks.** INE blocks some of
+  GitHub's addresses. `tools/check_api.jl` and the live tests now ask first
+  whether INE answers, and otherwise report "not checked" as a warning; the API
+  check fails once INE has gone unchecked for three weeks
+  (`tools/last_checked.sh`). (2026-12-24)
 - **`cache_response!` accepts a long response body on macOS.** It asked whether
   the text was a file, and macOS throws for a string longer than any path. CI
   now has a macOS job. (2026-12-23)

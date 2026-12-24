@@ -22,13 +22,18 @@
 #    level is an error, because `ismunicipal` would silently reject it.
 #
 # Exit status 1 if anything the client relies on is missing or has changed
-# meaning. Runs weekly in GitHub Actions (.github/workflows/api-check.yml),
-# where problems also appear as annotations.
+# meaning. If INE cannot be reached (tools/ine_reachable.jl) nothing is checked:
+# that is a warning, not a failure. Runs weekly in GitHub Actions
+# (.github/workflows/api-check.yml), where problems also appear as annotations,
+# and where tools/last_checked.sh fails the run once INE has gone unchecked for
+# three weeks.
 
 using PortugalINE
 using PortugalINE.Indicators: _fetch, _meta_url, _data_url, _catalogue_url,
                               _parse_catalogue, MUNICIPAL_LEVELS
 using JSON3
+
+include("ine_reachable.jl")
 
 const BASELINE = joinpath(@__DIR__, "api_baseline.json")
 const IN_ACTIONS = get(ENV, "GITHUB_ACTIONS", "") == "true"
@@ -42,7 +47,25 @@ ok(msg)   = println("ok       ", msg)
 
 # One live request, through the package's fetch: no cache, retried on a reset
 # connection or a 5xx, and `identity` as the parse so the raw body comes back.
-fetch(url) = _fetch(identity, url; cache = nothing, timeout = 600)
+# If INE stops answering altogether, the rest of the check is pointless.
+struct Unreachable <: Exception
+    why::String
+end
+function fetch(url)
+    try
+        return _fetch(identity, url; cache = nothing, timeout = 600)
+    catch e
+        ine_no_answer(e) || rethrow()
+        why = ine_unreachable()
+        why === nothing ? rethrow() : throw(Unreachable(why))
+    end
+end
+
+# For the workflow: was INE's API checked, whatever the outcome?
+function report_checked(checked::Bool)
+    f = get(ENV, "GITHUB_OUTPUT", "")
+    isempty(f) || open(io -> println(io, "checked=", checked), f, "a")
+end
 
 # What the parsers read. A type of :str accepts a JSON string; :strint a
 # string or an integer (INE sends numbers as strings, and a change to real
@@ -214,6 +237,7 @@ function check_failure()
     body = try
         fetch(url)
     catch e
+        e isa Unreachable && rethrow()
         err("metadata 9999999: the request itself failed ($(sprint(showerror, e))); " *
             "INE used to answer an unknown code with HTTP 200")
         return
@@ -303,22 +327,31 @@ end
 
 function main(args)
     update = "--update-baseline" in args
+    blocked = ine_unreachable()
     for f in (() -> (p = check_metadata(); p === nothing || check_data(p)),
               check_extra_dimension, check_periods,
               () -> pseudo_check(unwrap(fetch(_data_url("0008234", "EN"; period = "S7A2023",
                                                         dimensions = Dict(3 => "T"))))),
               check_bare_codes, check_failure,
               check_catalogue_entry, check_catalogue_group)
+        blocked === nothing || break
         try
             f()
         catch e
+            e isa Unreachable && (blocked = e.why; continue)
             err("unexpected failure: " * sprint(showerror, e))
         end
     end
-    compare_baseline(update)
+    report_checked(blocked === nothing)
+    if blocked === nothing
+        compare_baseline(update)
+    else
+        warn("not checked: INE unreachable ($blocked). This says nothing about INE's API.")
+        update && println("baseline not updated")
+    end
     println()
     println(length(errors), " error(s), ", length(warnings), " warning(s)")
-    exit(isempty(errors) ? 0 : 1)
+    exit(isempty(errors) && !(update && blocked !== nothing) ? 0 : 1)
 end
 
 main(ARGS)

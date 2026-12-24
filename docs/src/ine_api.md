@@ -52,12 +52,17 @@ No authentication.
   60 s works).
 - INE resets connections under load, and its gateway answers **504 after 120 s**. A client's
   read timeout must exceed 120 s, or it gives up before INE does.
-- **A client must name itself.** Since some time between 2026-12-07 and 2026-12-15, INE drops
-  requests whose `User-Agent` is curl's default (`curl/8.14.1`, and `curl/8.23.0 julia/1.13`,
-  which Julia's Downloads.jl sends): the connection opens and closes with no response, and
-  further connections from that address then time out. The same request under a client's own
-  name is answered normally (checked 2026-12-23 with curl and with Downloads.jl). How long the
-  address stays refused is not known.
+- **A client should name itself.** INE drops requests whose `User-Agent` is curl's default:
+  the connection opens and closes with no response, and further connections from that address
+  then time out. Seen 2026-12-21 (`curl/8.23.0 julia/1.13`, which Julia's Downloads.jl sends)
+  and 2026-12-23 (`curl/8.14.1`); requests with `curl/` in the name still worked on
+  2026-12-07. Under a client's own name both programs were answered normally on 2026-12-23,
+  though from another address, so the name is the likely cause rather than a proven one.
+- **INE blocks some addresses outright**, whatever the client sends: the connection times out
+  before any request, or the answer is HTTP 403. GitHub's shared runners are sometimes
+  affected (2026-12-15 and 2026-12-23, while the same check passed from elsewhere). A failure
+  to connect therefore says nothing about the API; try from another network. How long a block
+  lasts is not known.
 - Some requests cannot be served within those 120 s at all: Census population **0012295**,
   even fully filtered. **0012276** (Dim3=T, Dim4=T) gives identical totals for all 2,882
   parishes.

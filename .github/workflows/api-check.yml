@@ -1,7 +1,8 @@
 name: API check
 # Weekly: does INE's API still return the fields PortugalINE.jl reads, and do
 # the documented traps still hold? See tools/check_api.jl. A failed scheduled
-# run emails the repo owner.
+# run emails the repo owner. INE blocks some of GitHub's addresses; a run that
+# cannot reach INE warns and passes, until three weeks have gone unchecked.
 on:
   schedule:
     - cron: "30 6 * * 1"
@@ -11,10 +12,13 @@ on:
     paths:
       - tools/check_api.jl
       - tools/api_baseline.json
+      - tools/ine_reachable.jl
+      - tools/last_checked.sh
       - .github/workflows/api-check.yml
 
 permissions:
   contents: read
+  actions: read # last_checked.sh reads this workflow's earlier runs
 
 jobs:
   check:
@@ -26,4 +30,15 @@ jobs:
           version: '1'
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - run: julia --project=. tools/check_api.jl
+      - id: check
+        run: julia --project=. tools/check_api.jl
+      # last_checked.sh looks for this step by name.
+      - name: INE was checked
+        if: always() && steps.check.outputs.checked == 'true'
+        run: echo "INE answered; the result is the step above."
+      - name: Fail if INE has gone unchecked for three weeks
+        if: always() && steps.check.outputs.checked == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: tools/last_checked.sh
